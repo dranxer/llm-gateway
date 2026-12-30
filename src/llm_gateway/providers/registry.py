@@ -1,10 +1,10 @@
-"""Model registry, aliasing, and per-token USD pricing catalog."""
+"""Model registry, multi-target model groups, aliasing, and per-token USD pricing catalog."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from llm_gateway.config import ModelRouteConfig
+from llm_gateway.config import ModelRouteConfig, ModelTargetConfig, RoutingStrategy
 from llm_gateway.providers.base import BaseProvider
 
 
@@ -36,6 +36,23 @@ ZERO_PRICING = ModelPricing(input_per_1m=0.0, output_per_1m=0.0)
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedTarget:
+    provider_name: str
+    provider: BaseProvider
+    upstream_model: str
+    weight: int
+    pricing: ModelPricing
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedModelGroup:
+    model_id: str
+    strategy: RoutingStrategy
+    targets: list[ResolvedTarget]
+
+
+# Backward-compatible alias for single-target resolution
+@dataclass(frozen=True, slots=True)
 class ResolvedModel:
     model_id: str
     provider_name: str
@@ -44,8 +61,14 @@ class ResolvedModel:
     pricing: ModelPricing
 
 
+class ModelNotFoundError(Exception):
+    def __init__(self, model_id: str) -> None:
+        super().__init__(f"The model '{model_id}' does not exist in gateway config.")
+        self.model_id = model_id
+
+
 class ModelRegistry:
-    """Maps logical model IDs & aliases to providers, upstream model names, and pricing."""
+    """Maps logical model IDs & aliases to provider targets, strategies, and pricing."""
 
     def __init__(
         self,
@@ -61,40 +84,73 @@ class ModelRegistry:
     def get_route(self, model_id: str) -> ModelRouteConfig | None:
         return self._routes.get(model_id)
 
-    def resolve_pricing(self, route: ModelRouteConfig) -> ModelPricing:
-        if route.input_cost_per_1m is not None or route.output_cost_per_1m is not None:
-            default = DEFAULT_MODEL_PRICING.get(route.upstream_model, ZERO_PRICING)
+    @staticmethod
+    def resolve_target_pricing(target: ModelTargetConfig) -> ModelPricing:
+        default = DEFAULT_MODEL_PRICING.get(target.upstream_model, ZERO_PRICING)
+        if target.input_cost_per_1m is not None or target.output_cost_per_1m is not None:
             return ModelPricing(
                 input_per_1m=(
-                    route.input_cost_per_1m
-                    if route.input_cost_per_1m is not None
+                    target.input_cost_per_1m
+                    if target.input_cost_per_1m is not None
                     else default.input_per_1m
                 ),
                 output_per_1m=(
-                    route.output_cost_per_1m
-                    if route.output_cost_per_1m is not None
+                    target.output_cost_per_1m
+                    if target.output_cost_per_1m is not None
                     else default.output_per_1m
                 ),
             )
-        return DEFAULT_MODEL_PRICING.get(route.upstream_model, ZERO_PRICING)
+        return default
 
-    def resolve(self, model_id: str) -> tuple[ResolvedModel | None, str | None]:
-        """Return (ResolvedModel, None) or (None, error_code)."""
+    def resolve_pricing(self, route: ModelRouteConfig) -> ModelPricing:
+        return self.resolve_target_pricing(route.resolved_targets()[0])
+
+    def resolve_group(self, model_id: str) -> tuple[ResolvedModelGroup | None, str | None]:
+        """Resolve all available provider targets for a model ID or model group."""
         route = self._routes.get(model_id)
         if route is None:
             return None, "model_not_found"
 
-        provider = self._providers.get(route.provider)
-        if provider is None:
+        resolved_targets: list[ResolvedTarget] = []
+        for target_cfg in route.resolved_targets():
+            provider = self._providers.get(target_cfg.provider)
+            if provider is None:
+                continue
+            resolved_targets.append(
+                ResolvedTarget(
+                    provider_name=target_cfg.provider,
+                    provider=provider,
+                    upstream_model=target_cfg.upstream_model,
+                    weight=target_cfg.weight,
+                    pricing=self.resolve_target_pricing(target_cfg),
+                )
+            )
+
+        if not resolved_targets:
             return None, "provider_unavailable"
 
         return (
+            ResolvedModelGroup(
+                model_id=model_id,
+                strategy=route.strategy,
+                targets=resolved_targets,
+            ),
+            None,
+        )
+
+    def resolve(self, model_id: str) -> tuple[ResolvedModel | None, str | None]:
+        """Resolve primary target (backward-compatible helper)."""
+        group, err = self.resolve_group(model_id)
+        if err is not None or group is None:
+            return None, err
+        first = group.targets[0]
+        return (
             ResolvedModel(
                 model_id=model_id,
-                provider_name=route.provider,
-                provider=provider,
-                upstream_model=route.upstream_model,
-                pricing=self.resolve_pricing(route),
+                provider_name=first.provider_name,
+                provider=first.provider,
+                upstream_model=first.upstream_model,
+                pricing=first.pricing,
             ),
             None,
         )

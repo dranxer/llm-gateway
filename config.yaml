@@ -3,6 +3,36 @@ server:
   port: 8000
   request_timeout_seconds: 60.0
 
+auth:
+  enabled: false                 # Set true (or GATEWAY_AUTH_ENABLED=true) to require vk_live_... keys
+  admin_key_env: "GATEWAY_ADMIN_KEY"
+  admin_key: "admin-dev-key"     # Override via GATEWAY_ADMIN_KEY in production!
+  rate_limit_window_seconds: 60.0
+
+cache:
+  enabled: true
+  semantic_enabled: true
+  ttl_seconds: 300.0
+  max_entries: 1024
+  semantic_threshold: 0.88
+  max_temperature: 0.0           # Only cache deterministic prompts unless X-Cache-Allow: true
+
+storage:
+  db_path: "gateway.db"
+  redis_url: null                # Set e.g. "redis://localhost:6379/0" for distributed rate limits & cache
+
+resilience:
+  retry:
+    max_retries: 2
+    base_delay_seconds: 0.25
+    max_delay_seconds: 8.0
+    jitter: true
+  circuit_breaker:
+    failure_threshold: 5
+    recovery_timeout_seconds: 30.0
+    half_open_max_calls: 1
+    success_threshold: 2
+
 providers:
   mock:
     type: "mock"
@@ -10,6 +40,14 @@ providers:
     timeout_seconds: 30.0
     extra:
       latency_ms: 15
+      token_delay_ms: 5
+
+  mock-backup:
+    type: "mock"
+    enabled: true
+    timeout_seconds: 30.0
+    extra:
+      latency_ms: 25
       token_delay_ms: 5
 
   openai:
@@ -51,6 +89,15 @@ models:
     provider: "mock"
     upstream_model: "mock-fast-1"
 
+  # Zero-API-key high-availability mock group
+  mock-ha:
+    strategy: "fallback"
+    targets:
+      - provider: "mock"
+        upstream_model: "mock-primary-1"
+      - provider: "mock-backup"
+        upstream_model: "mock-backup-1"
+
   # OpenAI
   gpt-4o-mini:
     provider: "openai"
@@ -80,7 +127,7 @@ models:
     provider: "ollama"
     upstream_model: "llama3.2"
 
-  # Logical aliases (decouple apps from specific model versions)
+  # Logical aliases
   fast:
     provider: "gemini"
     upstream_model: "gemini-2.0-flash"
@@ -90,3 +137,24 @@ models:
   local:
     provider: "ollama"
     upstream_model: "llama3.2"
+
+  # Multi-provider resilient routing groups
+  reliable-chat:
+    strategy: "fallback"
+    targets:
+      - provider: "openai"
+        upstream_model: "gpt-4o-mini"
+      - provider: "anthropic"
+        upstream_model: "claude-3-5-haiku-20241022"
+      - provider: "gemini"
+        upstream_model: "gemini-2.0-flash"
+
+  cheapest-chat:
+    strategy: "lowest_cost"
+    targets:
+      - provider: "openai"
+        upstream_model: "gpt-4o-mini"
+      - provider: "anthropic"
+        upstream_model: "claude-3-5-haiku-20241022"
+      - provider: "gemini"
+        upstream_model: "gemini-2.0-flash"
