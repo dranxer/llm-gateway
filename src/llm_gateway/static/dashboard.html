@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Gateway — Live Control Plane</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #121a30; --border: #233055;
+      --text: #e6ecf8; --muted: #8fa0c7; --accent: #4f8cff;
+      --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      background: var(--bg); color: var(--text); padding: 24px; line-height: 1.5;
+    }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px;
+    }
+    h1 { font-size: 1.4rem; letter-spacing: 0.5px; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    input, button {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 6px; font-size: 0.85rem;
+    }
+    button { background: var(--accent); border: none; cursor: pointer; font-weight: 600; }
+    button.secondary { background: var(--card); border: 1px solid var(--border); }
+    button.danger { background: var(--err); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 24px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .kpi-label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; }
+    .kpi-value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .section { margin-bottom: 24px; }
+    .section h2 { font-size: 1rem; margin-bottom: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
+    .ok { background: rgba(34,197,94,0.18); color: var(--ok); }
+    .warn { background: rgba(245,158,11,0.18); color: var(--warn); }
+    .err { background: rgba(239,68,68,0.18); color: var(--err); }
+    .key-box { margin-top: 10px; padding: 10px; background: #081229; border: 1px dashed var(--ok); border-radius: 6px; font-size: 0.85rem; word-break: break-all; display: none; }
+    .form-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    #statusMsg { color: var(--warn); font-size: 0.85rem; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>⚡ LLM Gateway — Control Plane</h1>
+      <div style="color: var(--muted); font-size: 0.82rem;">Multi-Provider Routing · Circuit Breakers · Two-Tier Cache · Virtual Keys</div>
+    </div>
+    <div class="controls">
+      <input id="adminKey" type="password" placeholder="Admin Key (X-Admin-Key)" value="admin-dev-key" />
+      <button onclick="refreshAll()">Refresh</button>
+      <a href="/metrics" target="_blank"><button class="secondary" type="button">/metrics</button></a>
+    </div>
+  </header>
+
+  <div id="statusMsg"></div>
+
+  <div class="grid">
+    <div class="card"><div class="kpi-label">Total Requests</div><div class="kpi-value" id="kpiReqs">0</div></div>
+    <div class="card"><div class="kpi-label">Total Tokens</div><div class="kpi-value" id="kpiTokens">0</div></div>
+    <div class="card"><div class="kpi-label">Total Spend (USD)</div><div class="kpi-value" id="kpiCost">$0.0000</div></div>
+    <div class="card"><div class="kpi-label">Cache Hit Rate</div><div class="kpi-value" id="kpiCache">0%</div></div>
+    <div class="card"><div class="kpi-label">Avg Latency</div><div class="kpi-value" id="kpiLatency">0 ms</div></div>
+    <div class="card"><div class="kpi-label">Fallbacks Used</div><div class="kpi-value" id="kpiFallbacks">0</div></div>
+  </div>
+
+  <div class="section card">
+    <h2>Provider Health & Circuit Breakers</h2>
+    <div id="providersBox" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;"></div>
+    <table>
+      <thead><tr><th>Target</th><th>Circuit State</th><th>Failures</th><th>Total Trips</th><th>EWMA Latency</th></tr></thead>
+      <tbody id="circuitsBody"><tr><td colspan="5" style="color:var(--muted)">No traffic recorded yet.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section card">
+    <h2>Virtual API Keys</h2>
+    <div class="form-row">
+      <input id="keyName" placeholder="Key name (e.g. prod-app)" />
+      <input id="keyRpm" type="number" placeholder="RPM" value="60" style="width:90px" />
+      <input id="keyTpm" type="number" placeholder="TPM" value="100000" style="width:110px" />
+      <input id="keyBudget" type="number" step="0.01" placeholder="Budget USD" value="5.00" style="width:120px" />
+      <button onclick="createKey()">Create Virtual Key</button>
+    </div>
+    <div id="newKeyBox" class="key-box"></div>
+    <table>
+      <thead><tr><th>Name</th><th>Prefix</th><th>RPM / TPM</th><th>Spend / Budget</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody id="keysBody"></tbody>
+    </table>
+  </div>
+
+  <div class="section card">
+    <h2>Recent Requests</h2>
+    <table>
+      <thead><tr><th>Request ID</th><th>Model</th><th>Provider</th><th>Tokens</th><th>Cost</th><th>Latency / TTFT</th><th>Cache</th><th>Status</th></tr></thead>
+      <tbody id="recentBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    function headers() {
+      return {
+        "Content-Type": "application/json",
+        "X-Admin-Key": document.getElementById("adminKey").value.trim(),
+      };
+    }
+
+    async function refreshAll() {
+      const msg = document.getElementById("statusMsg");
+      msg.textContent = "";
+      try {
+        const [usageRes, healthRes, keysRes] = await Promise.all([
+          fetch("/admin/usage", { headers: headers() }),
+          fetch("/admin/providers/health", { headers: headers() }),
+          fetch("/admin/keys", { headers: headers() }),
+        ]);
+        if (!usageRes.ok) {
+          msg.textContent = `Auth error (${usageRes.status}): check your X-Admin-Key.`;
+          return;
+        }
+        renderUsage(await usageRes.json());
+        renderHealth(await healthRes.json());
+        renderKeys(await keysRes.json());
+      } catch (e) {
+        msg.textContent = "Failed to load dashboard data: " + e;
+      }
+    }
+
+    function renderUsage(u) {
+      document.getElementById("kpiReqs").textContent = u.total_requests;
+      document.getElementById("kpiTokens").textContent = u.total_tokens.toLocaleString();
+      document.getElementById("kpiCost").textContent = "$" + Number(u.total_cost_usd).toFixed(5);
+      document.getElementById("kpiCache").textContent = (u.cache_hit_rate * 100).toFixed(1) + "%";
+      document.getElementById("kpiLatency").textContent = u.avg_latency_ms + " ms";
+      document.getElementById("kpiFallbacks").textContent = u.fallback_count;
+
+      const tbody = document.getElementById("recentBody");
+      if (!u.recent_requests.length) {
+        tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted)">No requests yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = u.recent_requests.map(r => `
+        <tr>
+          <td>${r.request_id}</td>
+          <td>${r.model}</td>
+          <td>${r.provider}${r.fallback_used ? ' <span class="badge warn">FALLBACK</span>' : ''}</td>
+          <td>${r.total_tokens}</td>
+          <td>$${Number(r.cost_usd).toFixed(6)}</td>
+          <td>${r.latency_ms}ms${r.ttft_ms != null ? ' / ' + r.ttft_ms + 'ms' : ''}</td>
+          <td><span class="badge ${r.cache_status.startsWith('HIT') ? 'ok' : 'warn'}">${r.cache_status}</span></td>
+          <td>${r.status_code}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderHealth(h) {
+      const box = document.getElementById("providersBox");
+      box.innerHTML = Object.entries(h.providers).map(([name, ok]) =>
+        `<span class="badge ${ok ? 'ok' : 'warn'}">${name}: ${ok ? 'READY' : 'NO KEY'}</span>`
+      ).join("");
+
+      const tbody = document.getElementById("circuitsBody");
+      const entries = Object.entries(h.circuits || {});
+      if (!entries.length) {
+        tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">No circuit breaker activity yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = entries.map(([target, c]) => {
+        const cls = c.state === 'closed' ? 'ok' : (c.state === 'half_open' ? 'warn' : 'err');
+        const lat = h.latency_ewma_ms && h.latency_ewma_ms[target] != null ? h.latency_ewma_ms[target] + " ms" : "—";
+        return `<tr>
+          <td>${target}</td>
+          <td><span class="badge ${cls}">${c.state.toUpperCase()}</span></td>
+          <td>${c.consecutive_failures}</td>
+          <td>${c.total_trips}</td>
+          <td>${lat}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    function renderKeys(keys) {
+      const tbody = document.getElementById("keysBody");
+      if (!keys.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted)">No virtual keys created.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = keys.map(k => `
+        <tr>
+          <td>${k.name}</td>
+          <td><code>${k.key_prefix}</code></td>
+          <td>${k.rpm_limit} / ${k.tpm_limit}</td>
+          <td>$${Number(k.spent_usd).toFixed(5)} / ${k.max_budget_usd != null ? '$' + k.max_budget_usd : '∞'}</td>
+          <td><span class="badge ${k.is_active ? 'ok' : 'err'}">${k.is_active ? 'ACTIVE' : 'REVOKED'}</span></td>
+          <td>${k.is_active ? `<button class="danger" onclick="revokeKey('${k.id}')">Revoke</button>` : '—'}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function createKey() {
+      const name = document.getElementById("keyName").value.trim() || "app-key";
+      const rpm = parseInt(document.getElementById("keyRpm").value, 10) || 60;
+      const tpm = parseInt(document.getElementById("keyTpm").value, 10) || 100000;
+      const budgetRaw = document.getElementById("keyBudget").value.trim();
+      const body = { name, rpm_limit: rpm, tpm_limit: tpm, max_budget_usd: budgetRaw ? parseFloat(budgetRaw) : null };
+
+      const res = await fetch("/admin/keys", { method: "POST", headers: headers(), body: JSON.stringify(body) });
+      if (res.ok) {
+        const data = await res.json();
+        const box = document.getElementById("newKeyBox");
+        box.style.display = "block";
+        box.textContent = "Copy your new virtual key now (shown once): " + data.api_key;
+        refreshAll();
+      }
+    }
+
+    async function revokeKey(id) {
+      await fetch(`/admin/keys/${id}`, { method: "DELETE", headers: headers() });
+      refreshAll();
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 5000);
+  </script>
+</body>
+</html>

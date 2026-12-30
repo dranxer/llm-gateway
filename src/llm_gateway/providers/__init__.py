@@ -15,7 +15,14 @@ from llm_gateway.providers.gemini import GeminiProvider
 from llm_gateway.providers.mock import MockProvider
 from llm_gateway.providers.ollama import OllamaProvider
 from llm_gateway.providers.openai import OpenAIProvider
-from llm_gateway.providers.registry import ModelPricing, ModelRegistry, ResolvedModel
+from llm_gateway.providers.registry import (
+    ModelNotFoundError,
+    ModelPricing,
+    ModelRegistry,
+    ResolvedModel,
+    ResolvedModelGroup,
+    ResolvedTarget,
+)
 
 __all__ = [
     "AnthropicProvider",
@@ -23,6 +30,7 @@ __all__ = [
     "GatewayProviderError",
     "GeminiProvider",
     "MockProvider",
+    "ModelNotFoundError",
     "ModelPricing",
     "ModelRegistry",
     "OllamaProvider",
@@ -34,4 +42,6 @@ __all__ = [
     "ProviderTimeoutError",
     "ProviderUnavailableError",
     "ResolvedModel",
+    "ResolvedModelGroup",
+    "ResolvedTarget",
 ]

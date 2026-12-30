@@ -8,7 +8,13 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from llm_gateway.config import GatewayConfig, ModelRouteConfig, ProviderConfig
+from llm_gateway.config import (
+    GatewayConfig,
+    ModelRouteConfig,
+    ProviderConfig,
+    ResilienceConfig,
+    RetryConfig,
+)
 from llm_gateway.main import create_app
 from llm_gateway.providers.mock import MockProvider
 
@@ -21,6 +27,7 @@ def mock_provider() -> MockProvider:
 @pytest.fixture
 def test_config() -> GatewayConfig:
     return GatewayConfig(
+        resilience=ResilienceConfig(retry=RetryConfig(max_retries=0)),
         providers={
             "mock": ProviderConfig(type="mock", enabled=True),
             "openai": ProviderConfig(
