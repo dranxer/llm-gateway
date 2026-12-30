@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from llm_gateway.config import GatewayConfig
 from llm_gateway.observability.logging import get_logger
 from llm_gateway.providers.base import BaseProvider, GatewayProviderError
+from llm_gateway.providers.registry import ModelRegistry, ResolvedModel
 from llm_gateway.schemas.openai import (
     ChatCompletionChunk,
     ChatCompletionRequest,
@@ -27,12 +28,23 @@ router = APIRouter()
 
 def _resolve_route(
     request: Request, model_name: str
-) -> tuple[BaseProvider, str] | JSONResponse:
-    config: GatewayConfig = request.app.state.config
-    providers: dict[str, BaseProvider] = request.app.state.providers
+) -> ResolvedModel | JSONResponse:
+    registry: ModelRegistry = request.app.state.registry
+    resolved, err_code = registry.resolve(model_name)
 
-    route = config.models.get(model_name)
-    if route is None:
+    if err_code == "model_not_found" or resolved is None:
+        if err_code == "provider_unavailable":
+            route = registry.get_route(model_name)
+            provider_name = route.provider if route else "unknown"
+            err = ErrorResponse(
+                error=ErrorDetail(
+                    message=f"Provider '{provider_name}' is disabled or unavailable.",
+                    type="service_unavailable",
+                    code="provider_unavailable",
+                )
+            )
+            return JSONResponse(status_code=503, content=err.model_dump())
+
         err = ErrorResponse(
             error=ErrorDetail(
                 message=f"The model '{model_name}' does not exist in gateway config.",
@@ -43,18 +55,7 @@ def _resolve_route(
         )
         return JSONResponse(status_code=404, content=err.model_dump())
 
-    provider = providers.get(route.provider)
-    if provider is None:
-        err = ErrorResponse(
-            error=ErrorDetail(
-                message=f"Provider '{route.provider}' is disabled or unavailable.",
-                type="service_unavailable",
-                code="provider_unavailable",
-            )
-        )
-        return JSONResponse(status_code=503, content=err.model_dump())
-
-    return provider, route.upstream_model
+    return resolved
 
 
 def _format_sse(chunk: ChatCompletionChunk) -> str:
@@ -95,18 +96,24 @@ async def chat_completions(
     if isinstance(resolved, JSONResponse):
         return resolved
 
-    provider, upstream_model = resolved
+    provider = resolved.provider
+    upstream_model = resolved.upstream_model
     request_id: str = getattr(request.state, "request_id", "req_unknown")
 
     if not payload.stream:
         completion = await provider.chat_completion(
             payload, upstream_model=upstream_model, request_id=request_id
         )
+        cost_usd = resolved.pricing.calculate_cost_usd(
+            completion.usage.prompt_tokens,
+            completion.usage.completion_tokens,
+        )
         return JSONResponse(
             content=completion.model_dump(exclude_none=True),
             headers={
                 "X-Gateway-Provider": provider.name,
                 "X-Gateway-Upstream-Model": upstream_model,
+                "X-Gateway-Cost-USD": f"{cost_usd:.8f}",
                 "X-Request-ID": request_id,
             },
         )

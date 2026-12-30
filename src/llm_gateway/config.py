@@ -18,7 +18,7 @@ class ServerConfig(BaseModel):
 
 
 class ProviderConfig(BaseModel):
-    type: Literal["mock", "openai"]
+    type: Literal["mock", "openai", "anthropic", "gemini", "ollama"]
     enabled: bool = True
     base_url: str | None = None
     api_key_env: str | None = None
@@ -39,6 +39,8 @@ class ProviderConfig(BaseModel):
 class ModelRouteConfig(BaseModel):
     provider: str
     upstream_model: str
+    input_cost_per_1m: float | None = Field(default=None, ge=0.0)
+    output_cost_per_1m: float | None = Field(default=None, ge=0.0)
 
 
 class GatewayConfig(BaseModel):

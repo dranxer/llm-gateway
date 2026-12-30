@@ -15,7 +15,16 @@ from llm_gateway import __version__
 from llm_gateway.api.chat import router as chat_router
 from llm_gateway.config import GatewayConfig, ProviderConfig, load_config
 from llm_gateway.observability.logging import configure_logging, get_logger
-from llm_gateway.providers import BaseProvider, GatewayProviderError, MockProvider, OpenAIProvider
+from llm_gateway.providers import (
+    AnthropicProvider,
+    BaseProvider,
+    GatewayProviderError,
+    GeminiProvider,
+    MockProvider,
+    ModelRegistry,
+    OllamaProvider,
+    OpenAIProvider,
+)
 from llm_gateway.schemas.openai import ErrorDetail, ErrorResponse
 
 logger = get_logger(__name__)
@@ -44,6 +53,31 @@ def build_providers(
                 timeout_seconds=cfg.timeout_seconds,
                 max_connections=cfg.max_connections,
             )
+        elif cfg.type == "anthropic":
+            providers[name] = AnthropicProvider(
+                name=name,
+                api_key=cfg.resolve_api_key(),
+                base_url=cfg.base_url or "https://api.anthropic.com",
+                api_version=str(cfg.extra.get("api_version", "2023-06-01")),
+                default_max_tokens=int(cfg.extra.get("default_max_tokens", 1024)),
+                timeout_seconds=cfg.timeout_seconds,
+                max_connections=cfg.max_connections,
+            )
+        elif cfg.type == "gemini":
+            providers[name] = GeminiProvider(
+                name=name,
+                api_key=cfg.resolve_api_key(),
+                base_url=cfg.base_url or "https://generativelanguage.googleapis.com",
+                timeout_seconds=cfg.timeout_seconds,
+                max_connections=cfg.max_connections,
+            )
+        elif cfg.type == "ollama":
+            providers[name] = OllamaProvider(
+                name=name,
+                base_url=cfg.base_url or "http://localhost:11434",
+                timeout_seconds=cfg.timeout_seconds,
+                max_connections=cfg.max_connections,
+            )
     return providers
 
 
@@ -65,6 +99,7 @@ def create_app(
             if providers_override is not None
             else build_providers(config.providers)
         )
+        app.state.registry = ModelRegistry(config.models, app.state.providers)
         logger.info(
             "gateway_started",
             version=__version__,
