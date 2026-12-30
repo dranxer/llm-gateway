@@ -1,0 +1,34 @@
+server:
+  host: "0.0.0.0"
+  port: 8000
+  request_timeout_seconds: 60.0
+
+providers:
+  mock:
+    type: "mock"
+    enabled: true
+    timeout_seconds: 30.0
+    extra:
+      latency_ms: 15
+      token_delay_ms: 5
+
+  openai:
+    type: "openai"
+    enabled: true
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    timeout_seconds: 60.0
+
+models:
+  mock-gpt:
+    provider: "mock"
+    upstream_model: "mock-gpt-1"
+  mock-fast:
+    provider: "mock"
+    upstream_model: "mock-fast-1"
+  gpt-4o-mini:
+    provider: "openai"
+    upstream_model: "gpt-4o-mini"
+  gpt-4o:
+    provider: "openai"
+    upstream_model: "gpt-4o"
