@@ -24,7 +24,7 @@ COPY --from=builder /wheels /wheels
 RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
 
 COPY config.yaml /app/config.yaml
-RUN chown -R gateway:gateway /app
+RUN mkdir -p /data && chown -R gateway:gateway /app /data
 
 USER gateway
 EXPOSE 8000
