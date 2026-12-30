@@ -19,16 +19,74 @@ providers:
     api_key_env: "OPENAI_API_KEY"
     timeout_seconds: 60.0
 
+  anthropic:
+    type: "anthropic"
+    enabled: true
+    base_url: "https://api.anthropic.com"
+    api_key_env: "ANTHROPIC_API_KEY"
+    timeout_seconds: 60.0
+    extra:
+      api_version: "2023-06-01"
+      default_max_tokens: 1024
+
+  gemini:
+    type: "gemini"
+    enabled: true
+    base_url: "https://generativelanguage.googleapis.com"
+    api_key_env: "GEMINI_API_KEY"
+    timeout_seconds: 60.0
+
+  ollama:
+    type: "ollama"
+    enabled: true
+    base_url: "http://localhost:11434"
+    timeout_seconds: 120.0
+
 models:
+  # Zero-API-key local test models
   mock-gpt:
     provider: "mock"
     upstream_model: "mock-gpt-1"
   mock-fast:
     provider: "mock"
     upstream_model: "mock-fast-1"
+
+  # OpenAI
   gpt-4o-mini:
     provider: "openai"
     upstream_model: "gpt-4o-mini"
   gpt-4o:
     provider: "openai"
     upstream_model: "gpt-4o"
+
+  # Anthropic
+  claude-3-5-sonnet:
+    provider: "anthropic"
+    upstream_model: "claude-3-5-sonnet-20241022"
+  claude-3-5-haiku:
+    provider: "anthropic"
+    upstream_model: "claude-3-5-haiku-20241022"
+
+  # Google Gemini
+  gemini-2.0-flash:
+    provider: "gemini"
+    upstream_model: "gemini-2.0-flash"
+  gemini-1.5-pro:
+    provider: "gemini"
+    upstream_model: "gemini-1.5-pro"
+
+  # Local Ollama
+  llama3.2:
+    provider: "ollama"
+    upstream_model: "llama3.2"
+
+  # Logical aliases (decouple apps from specific model versions)
+  fast:
+    provider: "gemini"
+    upstream_model: "gemini-2.0-flash"
+  smart:
+    provider: "anthropic"
+    upstream_model: "claude-3-5-sonnet-20241022"
+  local:
+    provider: "ollama"
+    upstream_model: "llama3.2"
